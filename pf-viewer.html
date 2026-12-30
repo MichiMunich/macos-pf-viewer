@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No outgoing connections: everything stays in the browser -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>macOS pf Viewer</title>
+<script>
+// Apply saved theme and language before the first paint
+const store = {
+  get(k) { try { return localStorage.getItem("pfviewer_" + k); } catch (e) { return null; } },
+  set(k, v) { try { if (v === null) localStorage.removeItem("pfviewer_" + k); else localStorage.setItem("pfviewer_" + k, v); } catch (e) { /* storage not available */ } },
+};
+const root = document.documentElement;
+if (["light", "dark"].includes(store.get("theme"))) root.dataset.theme = store.get("theme");
+root.lang = ["de", "en"].includes(store.get("lang")) ? store.get("lang") : /^de\b/.test(navigator.language) ? "de" : "en";
+</script>
+<style>
+:root {
+  color-scheme: only light;
+  --bg: #ffffff; --panel: #f3f4f5; --ink: #1a1d20; --soft: #555c63; --line: #d9dcdf; --control: #868d94;
+  --accent: #0b62a8; --pass: #2c7044; --block: #a8372b; --warn: #865d00;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #15181b; --panel: #1f2327; --ink: #e8eaec; --soft: #a5acb3; --line: #32383d; --control: #6d757c;
+    --accent: #6db1ea; --pass: #6fba88; --block: #e98a7e; --warn: #d9ae4a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #15181b; --panel: #1f2327; --ink: #e8eaec; --soft: #a5acb3; --line: #32383d; --control: #6d757c;
+  --accent: #6db1ea; --pass: #6fba88; --block: #e98a7e; --warn: #d9ae4a;
+}
+* { box-sizing: border-box; }
+/* Static texts exist in both languages, only the active one is shown */
+html[lang="de"] body [lang="en"], html[lang="en"] body [lang="de"], [hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 1320px; margin: 0 auto; padding: 32px 24px 64px; }
+.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; justify-content: space-between; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 19px; margin: 0 0 8px; }
+p { margin: 0 0 12px; }
+.soft { color: var(--soft); max-width: 85ch; }
+section { margin-top: 36px; }
+code, pre, textarea, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+pre { background: var(--panel); border: 1px solid var(--line); padding: 11px 13px; margin: 0 0 12px; overflow-x: auto; }
+textarea { display: block; width: 100%; height: 170px; margin-top: 6px; padding: 11px 13px; background: var(--bg); color: var(--ink); border: 1px solid var(--control); border-radius: 0; resize: vertical; }
+button, select, input[type=search] { font: inherit; font-size: 14px; height: 36px; padding: 0 13px; background: var(--bg); color: var(--ink); border: 1px solid var(--control); border-radius: 0; }
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); color: var(--accent); }
+button.main, .group button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.bar input[type=search] { flex: 1 1 220px; min-width: 0; }
+.group { display: flex; }
+.group button + button { margin-left: -1px; }
+details.input { border: 1px solid var(--line); padding: 14px 18px; margin-top: 24px; }
+details.input > summary { cursor: pointer; font-weight: 600; }
+details.input[open] > summary { margin-bottom: 12px; }
+.figures { display: flex; flex-wrap: wrap; gap: 14px 36px; margin-top: 18px; }
+.figures b { display: block; font-size: 22px; line-height: 1.3; }
+.figures span { font-size: 13px; color: var(--soft); }
+.frame { overflow-x: auto; border: 1px solid var(--line); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; font-weight: 600; color: var(--soft); background: var(--panel); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.rule { cursor: pointer; }
+tr.rule:hover td, tr.anchor td, tr.info td { background: var(--panel); }
+tr.rule td:first-child { border-left: 4px solid var(--control); }
+tr.pass td:first-child { border-left-color: var(--pass); }
+tr.block td:first-child { border-left-color: var(--block); }
+.action { font-weight: 600; white-space: nowrap; }
+.pass .action { color: var(--pass); }
+.block .action { color: var(--block); }
+.quick, .warning { display: block; font-weight: 400; font-size: 12px; color: var(--soft); }
+.warning, #notes td:nth-child(3) { color: var(--warn); font-weight: 600; }
+.nowrap { white-space: nowrap; }
+.port { display: block; color: var(--soft); }
+tr.anchor td { font-size: 13px; }
+tr.info pre { background: var(--bg); margin: 6px 0 0; white-space: pre-wrap; }
+button.nr { height: auto; padding: 0; border: 0; background: none; color: inherit; font-size: 13px; }
+@media (max-width: 640px) { main { padding: 24px 16px 48px; } }
+</style>
+</head>
+<body>
+<main>
+<div class="top">
+  <div>
+    <h1>macOS pf Viewer</h1>
+    <p class="soft">
+      <span lang="en">Shows the output of <code>pfctl</code> as a table. The page only reads, does not change the firewall and does not send any data.</span>
+      <span lang="de">Zeigt die Ausgabe von <code>pfctl</code> als Tabelle. Die Seite liest nur, ändert nichts an der Firewall und sendet keine Daten.</span>
+    </p>
+  </div>
+  <div class="bar" style="margin:0">
+    <div class="group" role="group" aria-label="Language / Sprache">
+      <button type="button" id="lang-en">English</button><button type="button" id="lang-de">Deutsch</button>
+    </div>
+    <button type="button" id="theme"></button>
+  </div>
+</div>
+
+<details class="input" id="input" open>
+  <summary><span lang="en">Load rules</span><span lang="de">Regeln einlesen</span></summary>
+  <p>
+    <span lang="en">Run this command in Terminal. It only reads and copies the status, NAT and the rules of all anchors to the clipboard:</span>
+    <span lang="de">Diesen Befehl im Terminal ausführen. Er liest nur und kopiert Status, NAT und die Regeln aller Anchors in die Zwischenablage:</span>
+  </p>
+  <pre id="command">sudo sh -c 'exec 2&gt;&amp;1; pfctl -s info | grep Status; pfctl -v -s rules; pfctl -s nat; pfctl -v -s Anchors | while read -r a; do echo "@anchor $a"; pfctl -a "$a" -v -s rules; pfctl -a "$a" -s nat; done' | pbcopy</pre>
+  <div class="bar" style="margin-top:0">
+    <button type="button" id="copy"><span lang="en">Copy command</span><span lang="de">Befehl kopieren</span></button>
+    <span id="copied" class="soft" role="status"></span>
+  </div>
+  <label for="text">
+    <span lang="en">Then paste the result here. The content of a pf.conf works as well.</span>
+    <span lang="de">Danach das Ergebnis hier einfügen. Der Inhalt einer pf.conf geht auch.</span>
+  </label>
+  <textarea id="text" spellcheck="false" autocomplete="off"></textarea>
+  <div class="bar" style="margin-bottom:0">
+    <button type="button" class="main" id="show"><span lang="en">Show</span><span lang="de">Anzeigen</span></button>
+    <button type="button" id="open"><span lang="en">Open file</span><span lang="de">Datei öffnen</span></button>
+    <button type="button" id="example"><span lang="en">Load example</span><span lang="de">Beispiel laden</span></button>
+    <button type="button" id="clear"><span lang="en">Clear</span><span lang="de">Leeren</span></button>
+    <input type="file" id="file" hidden>
+  </div>
+</details>
+
+<p id="message" role="status" style="margin-top:12px"></p>
+
+<div id="result" hidden>
+  <section>
+    <div class="bar">
+      <div class="group" role="group" id="scopes">
+        <button type="button" id="s-all"><span lang="en">All rules</span><span lang="de">Alle Regeln</span></button>
+        <button type="button" id="s-own"><span lang="en">Own only</span><span lang="de">Nur eigene</span></button>
+        <button type="button" id="s-system"><span lang="en">macOS only</span><span lang="de">Nur macOS</span></button>
+      </div>
+      <span id="hidden-info" class="soft" role="status"></span>
+    </div>
+    <div class="figures" id="figures"></div>
+  </section>
+
+  <section id="notes-part">
+    <h2><span lang="en">Notes</span><span lang="de">Hinweise</span></h2>
+    <p class="soft">
+      <span lang="en">Suspicious entries and messages from <code>pfctl</code>. The page finds typical typing errors, but not everything. Only <code>sudo pfctl -nf &lt;file&gt;</code> gives a definite answer, without loading anything.</span>
+      <span lang="de">Auffällige Einträge und Meldungen von <code>pfctl</code>. Die Seite erkennt typische Tippfehler, aber nicht alles. Verbindlich prüft nur <code>sudo pfctl -nf &lt;Datei&gt;</code>, ohne etwas zu laden.</span>
+    </p>
+    <div class="frame"><table>
+      <thead><tr><th><span lang="en">Line</span><span lang="de">Zeile</span></th><th><span lang="en">Rule</span><span lang="de">Regel</span></th><th><span lang="en">Note</span><span lang="de">Hinweis</span></th><th><span lang="en">Entry</span><span lang="de">Eintrag</span></th></tr></thead>
+      <tbody id="notes"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2><span lang="en">Filter rules</span><span lang="de">Filterregeln</span></h2>
+    <p class="soft">
+      <span lang="en">pf checks from top to bottom. The <strong>last</strong> matching rule wins, unless a rule with <code>quick</code> matches, which ends the check immediately. If no rule matches, the packet is allowed. Click a row for an explanation and the original rule.</span>
+      <span lang="de">pf prüft von oben nach unten. Es gilt die <strong>letzte</strong> passende Regel, außer eine Regel mit <code>quick</code> passt: Dann ist sofort Schluss. Passt keine Regel, wird das Paket erlaubt. Ein Klick auf eine Zeile zeigt die Erklärung und die Originalregel.</span>
+    </p>
+    <div class="bar">
+      <input type="search" id="search">
+      <select id="f-action"></select>
+      <select id="f-direction"></select>
+      <select id="f-interface"></select>
+    </div>
+    <div class="frame"><table>
+      <thead><tr>
+        <th><span lang="en">No.</span><span lang="de">Nr.</span></th><th><span lang="en">Action</span><span lang="de">Aktion</span></th>
+        <th><span lang="en">Direction</span><span lang="de">Richtung</span></th><th>Interface</th>
+        <th><span lang="en">Protocol</span><span lang="de">Protokoll</span></th><th><span lang="en">From</span><span lang="de">Von</span></th>
+        <th><span lang="en">To</span><span lang="de">Nach</span></th><th><span lang="en">Options</span><span lang="de">Optionen</span></th>
+        <th id="counter-head"><span lang="en">Packets</span><span lang="de">Pakete</span></th>
+      </tr></thead>
+      <tbody id="filter"></tbody>
+    </table></div>
+    <p id="none" class="soft" style="margin-top:12px" hidden></p>
+  </section>
+
+  <section id="nat-part">
+    <h2><span lang="en">NAT and redirections</span><span lang="de">NAT und Weiterleitungen</span></h2>
+    <div class="frame"><table>
+      <thead><tr>
+        <th><span lang="en">No.</span><span lang="de">Nr.</span></th><th><span lang="en">Type</span><span lang="de">Art</span></th><th>Interface</th>
+        <th><span lang="en">Protocol</span><span lang="de">Protokoll</span></th><th><span lang="en">From</span><span lang="de">Von</span></th>
+        <th><span lang="en">To</span><span lang="de">Nach</span></th><th><span lang="en">Translated to</span><span lang="de">Umgesetzt auf</span></th><th>Anchor</th>
+      </tr></thead>
+      <tbody id="nat"></tbody>
+    </table></div>
+  </section>
+
+  <section id="rest-part">
+    <h2><span lang="en">Other entries</span><span lang="de">Weitere Einträge</span></h2>
+    <p class="soft"><span lang="en">Tables, macros and options.</span><span lang="de">Tabellen, Variablen und Optionen.</span></p>
+    <pre id="rest"></pre>
+  </section>
+</div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const t = (en, de) => root.lang === "de" ? de : en;
+
+const EXAMPLE = `# Isolate a VM (shared network on bridge100) from private networks
+# Allow DHCP and DNS via the host
+pass in quick on bridge100 inet proto udp from any to any port 67
+pass in quick on bridge100 inet proto { tcp, udp } from any to 192.168.64.1 port 53
+pass in quick on bridge100 inet6 proto { tcp, udp } from any to fe80::/10 port 53
+pass in quick on bridge100 inet6 proto icmp6 from any to { fe80::/10, ff02::/16 }
+
+# Allow access from the host to the VM
+pass out quick on bridge100 inet from 192.168.64.1 to any keep state
+
+# Block private networks and IPv6
+block drop in quick on bridge100 inet from any to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }
+block drop in quick on bridge100 inet6 all`;
+
+/* ---------- Parser ---------- */
+
+// Splits a line; "...", {...}, (...) and <...> stay in one piece.
+function tokenize(line) {
+  return line.match(/"[^"]*"|\{[^}]*\}|\([^)]*\)|<[\w.:-]+>|->|><|<>|[!<>]?=|[!<>]|[^\s"{}()!<>=]+(?:\([^)]*\))?/g) || [];
+}
+const stripComment = s => s.replace(/"[^"]*"|#.*/g, m => m[0] === "#" ? "" : m);
+const listItems = s => s.startsWith("{") ? s.slice(1, -1).trim().split(/[\s,]+/).filter(Boolean) : [s];
+const COMPARE = ["=", "!=", "<", ">", "<=", ">="];
+
+// Reads "[!] address [port ...]" starting at token i.
+function parseHost(tk, i) {
+  const h = { not: false, items: [], port: null, i };
+  if (tk[h.i] === "!") { h.not = true; h.i++; }
+  if (tk[h.i] !== undefined && tk[h.i] !== "port") h.items = listItems(tk[h.i++]);
+  if (tk[h.i] === "-") { h.items = [h.items.join(", "), tk[h.i + 1] || ""]; h.range = true; h.i += 2; }
+  if (tk[h.i] === "port") {
+    h.i++;
+    h.port = { op: COMPARE.includes(tk[h.i]) ? tk[h.i++] : "=", items: tk[h.i] === undefined ? [] : listItems(tk[h.i]) };
+    h.i++;
+    if (tk[h.i] === "><" || tk[h.i] === "<>") { h.port.between = tk[h.i]; h.port.items.push(tk[h.i + 1] || ""); h.i += 2; }
+  }
+  return h;
+}
+
+function parseRule(line) {
+  const tk = tokenize(line);
+  const any = () => ({ not: false, items: ["any"], port: null });
+  const r = { raw: line, from: any(), to: any(), iface: "", ifaceNot: false, af: "", proto: [], dir: "", quick: false, log: false, opt: [], target: "", order: [], errors: [] };
+  let i = 0;
+  if (tk[0] === "no") { r.no = true; i++; }
+  r.action = tk[i++];
+  if (r.action === "block" && /^(drop|return)/.test(tk[i] || "")) {
+    r.kind = tk[i++];
+    if ((tk[i] || "").startsWith("(")) r.kind += " " + tk[i++];
+  }
+  if (/anchor$/.test(r.action) && (tk[i] || "").startsWith('"')) r.name = tk[i++].slice(1, -1);
+  while (i < tk.length) {
+    const w = tk[i++];
+    r.order.push(w);
+    if (w === "in" || w === "out") r.dir = w;
+    else if (w === "quick") r.quick = true;
+    else if (w === "log") { r.log = true; if ((tk[i] || "").startsWith("(")) i++; }
+    else if (w === "on") { if (tk[i] === "!") { r.ifaceNot = true; i++; } r.iface = listItems(tk[i++] || "").join(", "); }
+    else if (w === "inet" || w === "inet6") r.af = w === "inet" ? "IPv4" : "IPv6";
+    else if (w === "proto") r.proto = listItems(tk[i++] || "").filter(Boolean);
+    else if (w === "all") { /* from and to stay "any" */ }
+    else if (w === "from" || w === "to") { r[w] = parseHost(tk, i); i = r[w].i; }
+    else if (w === "->") { r.target = tk.slice(i).map(x => listItems(x).join(", ")).join(" "); break; }
+    else r.opt.push(w);
+  }
+  return r;
+}
+
+/* ---------- Check for typing errors (does not replace "pfctl -nf") ---------- */
+
+const PROTOCOLS = /^(tcp|udp|icmp|icmp6|ipv6-icmp|igmp|gre|esp|ah|ipv6|ipencap|ipip|ospf|carp|pfsync|sctp|pim|vrrp|l2tp|\d+)$/i;
+const OPT_WITH_VALUE = ["flags", "label", "tag", "tagged", "icmp-type", "icmp6-type", "code", "tos", "dscp", "probability", "queue", "rtable", "route-to", "reply-to", "dup-to", "os", "user", "group"];
+const OPT_WITHOUT_VALUE = ["allow-opts", "fragment", "fastroute", "pass", "round-robin", "random", "source-hash", "sticky-address", "bitmask", "static-port", "!"];
+const q = s => t("“" + s + "”", "„" + s + "“");
+
+function checkAddress(a, af) {
+  let v4 = false, v6 = false;
+  a = a.replace(/^!\s*/, "");
+  if (/^[<($]/.test(a)) return "";
+  if (["from", "to", "port", "in", "out", "on", "all", "proto", "quick", "keep"].includes(a)) return t("address missing before ", "Adresse fehlt vor ") + q(a);
+  const invalid = t("invalid address ", "ungültige Adresse ") + q(a);
+  const [addr, mask, extra] = a.split("/");
+  if (extra !== undefined) return invalid;
+  if (/^[\d.]+$/.test(addr)) {
+    v4 = true;
+    const parts = addr.split(".");
+    if (parts.length > 4 || parts.some(x => x === "" || Number(x) > 255)) return t("invalid IPv4 address ", "ungültige IPv4 Adresse ") + q(a);
+    if (parts.length < 4 && mask === undefined) return t("shortened address " + q(a) + ", probably incomplete", "verkürzte Adresse " + q(a) + ", vermutlich unvollständig");
+  } else if (addr.includes(":") && !/^[a-z]\w*:(network|broadcast|peer|0)$/.test(addr)) {
+    v6 = true;
+    try { new URL("http://[" + addr.replace(/%.*/, "") + "]/"); } catch (e) { return t("invalid IPv6 address ", "ungültige IPv6 Adresse ") + q(a); }
+  } else if (!/^[A-Za-z_][\w.:-]*$/.test(addr)) return invalid;
+  if (mask !== undefined && !mask.startsWith("$") && (!/^\d+$/.test(mask) || Number(mask) > (v4 ? 32 : 128))) return t("invalid netmask in ", "ungültige Netzmaske in ") + q(a);
+  if ((v4 && af === "IPv6") || (v6 && af === "IPv4")) return t("address " + q(a) + " does not match ", "Adresse " + q(a) + " passt nicht zu ") + af;
+  return "";
+}
+
+function checkPort(port) {
+  if (!port.items.length) return t("port missing", "Port fehlt");
+  for (const item of port.items) {
+    const parts = item.replace(/^[!=<>]+\s*/, "").split(":");
+    for (const p of parts) {
+      if ((p === "" && parts.length > 1) || /^\$/.test(p) || /^[A-Za-z][\w-]*$/.test(p) || (/^\d+$/.test(p) && Number(p) <= 65535)) continue;
+      return p ? t("invalid port ", "ungültiger Port ") + q(p) : t("port missing", "Port fehlt");
+    }
+  }
+  return "";
+}
+
+function checkRule(r) {
+  const errors = [], add = x => { if (x && !errors.includes(x)) errors.push(x); };
+  const plain = r.raw.replace(/"[^"]*"/g, "");
+  if (plain.includes('"')) return [t("quotation marks not closed", "Anführungszeichen nicht geschlossen")];
+  for (const [open, close] of ["{}", "()"]) {
+    const a = plain.split(open).length, b = plain.split(close).length;
+    if (a > b) return [t("bracket " + q(open) + " not closed", "Klammer " + q(open) + " nicht geschlossen")];
+    if (a < b) return [t("bracket " + q(close) + " without start", "Klammer " + q(close) + " ohne Anfang")];
+  }
+  // pf expects these parts in a fixed order
+  const rank = { in: 1, out: 1, log: 2, quick: 2, on: 3, inet: 4, inet6: 4, proto: 5, all: 6, from: 6, to: 7 };
+  const seq = r.order.filter(w => rank[w]);
+  for (let k = 1; k < seq.length; k++) {
+    const a = seq[k - 1], b = seq[k];
+    if (rank[b] < rank[a]) { add(t("wrong order: " + q(b) + " has to come before " + q(a), "falsche Reihenfolge: " + q(b) + " muss vor " + q(a) + " stehen")); break; }
+    if (a === b || (rank[a] === rank[b] && rank[a] !== 2)) { add(t(q(a) + " and " + q(b) + " cannot be combined", q(a) + " und " + q(b) + " zusammen sind nicht möglich")); break; }
+  }
+  if (r.order.includes("on") && !r.iface) add(t("interface missing after ", "Interface fehlt nach ") + q("on"));
+  if (r.order.includes("proto") && !r.proto.length) add(t("protocol missing after ", "Protokoll fehlt nach ") + q("proto"));
+  for (const p of r.proto) if (!p.startsWith("$") && !PROTOCOLS.test(p)) add(t("unknown protocol ", "unbekanntes Protokoll ") + q(p));
+  for (const side of ["from", "to"]) {
+    const h = r[side];
+    if (r.order.includes(side) && !h.items.length && !h.port) add(t("address missing after ", "Adresse fehlt nach ") + q(side));
+    for (const a of h.items) add(checkAddress(a, r.af));
+    if (h.port) {
+      add(checkPort(h.port));
+      if (!r.proto.length || r.proto.some(p => !/^(tcp|udp|6|17|\$.*)$/i.test(p))) add(t("a port needs ", "Port geht nur mit ") + q("proto tcp") + t(" or ", " oder ") + q("proto udp"));
+    }
+  }
+  if (["nat", "rdr", "binat"].includes(r.action) && !r.no && !r.target) add(t("target after " + q("->") + " missing", "Ziel nach " + q("->") + " fehlt"));
+  const o = r.opt;
+  for (let i = 0; i < o.length; i++) {
+    const w = o[i];
+    if (["keep", "modulate", "synproxy", "no"].includes(w)) {
+      if (o[i + 1] === "state") i++; else add(t(q("state") + " missing after " + q(w), "nach " + q(w) + " fehlt " + q("state")));
+      if ((o[i + 1] || "").startsWith("(")) i++;
+    } else if (OPT_WITH_VALUE.includes(w)) {
+      if (COMPARE.includes(o[i + 1])) i++;
+      if (o[++i] === undefined) add(t("value missing after ", "Angabe fehlt nach ") + q(w));
+      if (o[i + 1] === "><" || o[i + 1] === "<>") i += 2;
+    } else if (!OPT_WITHOUT_VALUE.includes(w)) add(t("unknown word ", "unbekanntes Wort ") + q(w));
+  }
+  return errors;
+}
+
+/* ---------- Reading the whole input ---------- */
+
+const KEYWORD = /^(pass|block|anchor|nat|rdr|binat|no|table|set|scrub|load|antispoof|altq|queue|dummynet|include|(nat|rdr|binat|scrub|dummynet)-anchor)\b/;
+const MACRO = /^[A-Za-z_]\w*\s*=/;
+// Does a new entry start here? Lists contain only values, no words from rules.
+const startsEntry = s => KEYWORD.test(s) || MACRO.test(s) || /\b(in|out|on|from|to|all|quick|proto)\b/.test(s.split("}")[0]);
+
+function parse(text) {
+  const out = { filter: [], nat: [], rest: [], notes: [], status: "" };
+  const lines = text.replace(/\r/g, "").split("\n");
+  const clean = k => stripComment(lines[k]).trim();
+  // Output of pfctl is always valid, so only input from a file is checked.
+  const fromPfctl = /^(@anchor |Status: )/m.test(text);
+  const note = (line, problem, raw, rule) => out.notes.push({ line, problem, raw, rule });
+  // Rules per anchor; "" is the main ruleset. The command separates them with "@anchor <path>".
+  const parts = new Map([["", []]]);
+  let current = "", stack = [], last = null, natNr = 0;
+
+  for (let k = 0; k < lines.length; k++) {
+    let s = clean(k), m;
+    if (!s) continue;
+    const line = k + 1;
+    while (s.endsWith("\\") && k + 1 < lines.length) s = s.slice(0, -1) + " " + clean(++k);
+    // Messages from pfctl; "ALTQ" and the note about "-f" appear on every Mac
+    if (/ALTQ|^pfctl: Use of -f option|^present in the main ruleset|^See \/etc\/pf\.conf for/.test(s)) continue;
+    if (/^(pfctl|sudo|sh): |^\S+:\d+: /.test(s)) { note(0, t("message from pfctl", "Meldung von pfctl") + (current ? " (Anchor " + current + ")" : ""), s); continue; }
+    // Join lists that span several lines, but not anchor blocks
+    if (!/^anchor\b/.test(s)) while (/\{[^}]*$/.test(s) && k + 1 < lines.length && !startsEntry(clean(k + 1))) s += " " + clean(++k);
+    if ((m = s.match(/^Status:\s+(\w+)/))) { out.status = m[1]; continue; }
+    if ((m = s.match(/^@anchor\s+(\S+)$/))) {
+      current = m[1]; stack = []; last = null;
+      if (!parts.has(current)) parts.set(current, []);
+      continue;
+    }
+    if (s === "}") {
+      if (!stack.length) note(line, t("bracket " + q("}") + " without start", "Klammer " + q("}") + " ohne Anfang"), s);
+      stack.pop(); last = null; continue;
+    }
+    if (s.startsWith("[")) {
+      if (last && (m = s.match(/Packets:\s*(\d+)/))) last.packets = Number(m[1]);
+      continue;
+    }
+    const word = s.split(/[\s(]/)[0];
+    const top = stack[stack.length - 1];
+    const check = r => {
+      r.line = line;
+      if (fromPfctl) return;
+      r.errors = checkRule(r);
+      for (const e of r.errors) note(line, e, r.raw, r);
+    };
+    if (word === "anchor") {
+      const open = s.endsWith("{");
+      const r = parseRule(open ? s.slice(0, -1).trim() : s);
+      const name = (r.name || t("unnamed", "ohne Namen")).replace(/\/\*$/, "");
+      Object.assign(r, { type: "anchor", open, parents: stack.slice(), children: 0, path: [top ? top.path : current, name].filter(Boolean).join("/") });
+      if (top) top.children++;
+      parts.get(current).push(r);
+      check(r);
+      if (open) stack.push(r);
+      last = r;
+    } else if (word === "pass" || word === "block") {
+      const r = parseRule(s);
+      Object.assign(r, { type: "rule", parents: stack.slice(), path: top ? top.path : current });
+      if (top) top.children++;
+      check(r);
+      parts.get(current).push(r);
+      last = r;
+    } else if (/^(no\s+)?(nat|rdr|binat)(\s|$)/.test(s)) {
+      const r = parseRule(s);
+      Object.assign(r, { nr: ++natNr, path: current });
+      check(r);
+      out.nat.push(r); last = null;
+    } else {
+      const known = KEYWORD.test(s) || MACRO.test(s);
+      if (fromPfctl || known) out.rest.push({ s, path: current });
+      else note(line, t("line not recognised: " + q(word) + " is not a known keyword", "Zeile nicht erkannt: " + q(word) + " ist kein bekannter Anfang"), s);
+      if (!fromPfctl && known && s.split("{").length !== s.split("}").length) note(line, t("brackets incomplete", "Klammern nicht vollständig"), s);
+      last = null;
+    }
+  }
+  for (const a of stack) note(a.line, t("anchor block not closed with " + q("}"), "Anchor Block nicht mit " + q("}") + " geschlossen"), a.raw + " {");
+  out.filter = assemble(parts);
+  let nr = 0;
+  for (const r of out.filter) if (r.type === "rule") r.nr = ++nr;
+  return out;
+}
+
+// Inserts separately read anchors at the position where they are attached.
+function assemble(parts) {
+  const out = [], done = new Set();
+  const node = (path, parents) => ({ type: "anchor", path, parents, dir: "", iface: "", raw: path, open: true, children: 0 });
+  const childrenOf = p => [...parts.keys()].filter(k => k.startsWith(p + "/") && !k.slice(p.length + 1).includes("/")).sort();
+  function insert(path, parents) {
+    done.add(path);
+    for (const r of parts.get(path) || []) {
+      r.parents = parents.concat(r.parents);
+      out.push(r);
+      if (r.type !== "anchor" || r.open || !r.name) continue;
+      if (r.name.startsWith("/")) r.path = r.name.slice(1).replace(/\/\*$/, "");
+      const kids = r.name.endsWith("/*") ? childrenOf(r.path) : [];
+      if (!parts.has(r.path) && !kids.length) continue;
+      r.open = true;
+      const before = out.length;
+      if (done.has(r.path)) r.repeated = true; else insert(r.path, r.parents.concat(r));
+      // "name/*" also attaches anchors that were loaded below it later
+      for (const k of kids) if (!done.has(k)) {
+        const n = node(k, r.parents.concat(r));
+        out.push(n);
+        const start = out.length;
+        insert(k, n.parents.concat(n));
+        n.children = out.length - start;
+      }
+      r.children = out.length - before;
+    }
+  }
+  insert("", []);
+  for (const p of [...parts.keys()].sort()) {
+    if (done.has(p) || /(^|\/)_/.test(p) || !parts.get(p).some(r => r.type === "rule")) continue;
+    const n = Object.assign(node(p, []), { detached: true, children: 1 });
+    out.push(n);
+    insert(p, [n]);
+  }
+  return out;
+}
+
+/* ---------- Texts ---------- */
+
+const direction = d => ({ in: t("Incoming", "Eingehend"), out: t("Outgoing", "Ausgehend") })[d] || t("Both", "Beide");
+const protoText = r => [r.af, r.proto.join(", ").toUpperCase()].filter(Boolean).join(" ");
+const ifaceText = r => r.iface ? (r.ifaceNot ? t("not ", "nicht ") : "") + r.iface : t("any", "alle");
+const isAny = h => !h.not && (!h.items.length || h.items[0] === "any");
+const addrText = h => (h.not ? t("not ", "nicht ") : "") + h.items.join(h.range ? " - " : ", ");
+function portText(p) {
+  if (p.between) return p.items.join(" " + p.between + " ");
+  return (p.op === "=" ? "" : p.op === "!=" ? t("not ", "nicht ") : p.op + " ") + p.items.join(", ");
+}
+
+function explain(r) {
+  const place = h => (isAny(h) ? t("any address", "beliebigen Adressen") : addrText(h)) + (h.port ? " (Port " + portText(h.port) + ")" : "");
+  const proto = protoText(r) ? " (" + protoText(r) + ")" : "";
+  const de = [
+    (r.action === "pass" ? "Erlaubt " : "Blockiert ") + ({ in: "eingehende", out: "ausgehende" }[r.dir] || "ein- und ausgehende") + " Pakete" + proto
+      + (r.iface ? " auf Interface " + ifaceText(r) : " auf allen Interfaces") + ", von " + place(r.from) + " nach " + place(r.to) + ".",
+    r.action === "block" && (r.kind || "").startsWith("return") && "Der Absender bekommt eine Ablehnung.",
+    r.kind === "drop" && "Das Paket wird ohne Antwort verworfen.",
+    r.quick ? "Bei einem Treffer werden keine weiteren Regeln geprüft." : "Eine spätere passende Regel kann das noch überstimmen.",
+    r.log && "Treffer werden protokolliert."];
+  const en = [
+    (r.action === "pass" ? "Allows " : "Blocks ") + ({ in: "incoming", out: "outgoing" }[r.dir] || "incoming and outgoing") + " packets" + proto
+      + (r.iface ? " on interface " + ifaceText(r) : " on all interfaces") + ", from " + place(r.from) + " to " + place(r.to) + ".",
+    r.action === "block" && (r.kind || "").startsWith("return") && "The sender receives a rejection.",
+    r.kind === "drop" && "The packet is dropped without a reply.",
+    r.quick ? "After a match no further rules are checked." : "A later matching rule can still override this.",
+    r.log && "Matches are logged."];
+  return t(en, de).filter(Boolean).join(" ");
+}
+
+/* ---------- Output ---------- */
+
+function el(tag, cls, ...content) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...content);
+  return e;
+}
+function hostCell(h) {
+  const td = el("td", "mono", isAny(h) ? t("any", "alle") : addrText(h));
+  if (h.port) td.append(el("span", "port", "Port " + portText(h.port)));
+  return td;
+}
+const pleaseCheck = r => r.errors.length ? el("span", "warning", t("Please check", "Bitte prüfen")) : "";
+
+let data = null;
+let scope = "all"; // "all", "own" or "system"
+
+// macOS uses "com.apple.<service>" and numbered names below "com.apple/" (e.g. 200.AirDrop).
+// Other names below "com.apple/" do not come from macOS and count as own rules.
+function fromApple(path) {
+  if (/^com\.apple(\.|$)/.test(path)) return true;
+  const m = path.match(/^com\.apple\/([^/]+)/);
+  return !!m && /^(\d+\.|\*$)/.test(m[1]);
+}
+const restFromApple = e => fromApple(e.path) || fromApple((e.s.match(/anchor\s+"([^"]*)"/) || [])[1] || "");
+const inScope = apple => scope === "all" || apple === (scope === "system");
+const selection = () => data.filter.filter(r => inScope(fromApple(r.path)));
+
+function drawFilter() {
+  const search = $("search").value.trim().toLowerCase();
+  const fa = $("f-action").value, fd = $("f-direction").value, fi = $("f-interface").value;
+  const active = search || fa || fd || fi;
+  const matches = r => (!search || r.raw.toLowerCase().includes(search) || r.parents.some(a => a.path.toLowerCase().includes(search)))
+    && (!fa || r.action === fa) && (!fd || !r.dir || r.dir === fd) && (!fi || r.iface === fi || (fi === "-" && !r.iface));
+  const list = selection(), visible = new Set();
+  for (const r of list) if (r.type === "rule" ? matches(r) : !active) { visible.add(r); r.parents.forEach(a => visible.add(a)); }
+  const counters = list.some(r => r.type === "rule" && r.packets !== undefined);
+  $("counter-head").hidden = !counters;
+  const columns = counters ? 9 : 8, body = $("filter");
+  body.replaceChildren();
+  for (const r of list) {
+    if (!visible.has(r)) continue;
+    if (r.type === "anchor") {
+      const td = el("td", "", "Anchor ", el("strong", "mono", r.path));
+      const cond = [r.dir && direction(r.dir), r.iface && t("on ", "auf ") + ifaceText(r)].filter(Boolean).join(", ");
+      if (cond) td.append(" (" + cond + ")");
+      if (r.detached) td.append(t(" – loaded but not attached: pf does not apply these rules", " – geladen, aber nicht eingebunden: pf wendet diese Regeln nicht an"));
+      else if (r.repeated) td.append(t(" – content is shown above", " – Inhalt steht weiter oben"));
+      else if (!r.open) td.append(t(" – content is not part of the input", " – Inhalt nicht in der Eingabe enthalten"));
+      else if (!r.children) td.append(t(" – empty", " – leer"));
+      td.colSpan = columns;
+      td.style.paddingLeft = 12 + (scope === "own" ? 0 : r.parents.length) * 18 + "px";
+      body.append(el("tr", "anchor", td));
+      continue;
+    }
+    const button = el("button", "nr mono", String(r.nr));
+    button.type = "button";
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", t("Explain rule " + r.nr, "Regel " + r.nr + " erklären"));
+    const tr = el("tr", "rule " + r.action, el("td", "", button),
+      el("td", "action", r.action === "pass" ? t("Allow", "Erlauben") : t("Block", "Blockieren"), r.quick ? el("span", "quick", t("immediately (quick)", "sofort (quick)")) : "", pleaseCheck(r)),
+      el("td", "nowrap", direction(r.dir)), el("td", "mono", ifaceText(r)), el("td", "nowrap", protoText(r) || t("any", "alle")),
+      hostCell(r.from), hostCell(r.to), el("td", "mono soft", [r.kind, r.log && "log", ...r.opt].filter(Boolean).join(" ")));
+    if (counters) tr.append(el("td", "mono", r.packets === undefined ? "" : r.packets.toLocaleString(root.lang)));
+    const detail = el("td", "", r.errors.length ? el("span", "warning", t("Please check: ", "Bitte prüfen: ") + r.errors.join("; ") + ".") : "", explain(r), el("pre", "", r.raw));
+    detail.colSpan = columns;
+    const info = el("tr", "info", detail);
+    info.hidden = true;
+    tr.addEventListener("click", () => {
+      if (String(getSelection())) return; // selecting text should not toggle the row
+      info.hidden = !info.hidden;
+      button.setAttribute("aria-expanded", String(!info.hidden));
+    });
+    body.append(tr, info);
+  }
+  $("none").hidden = body.children.length > 0;
+  $("none").textContent = list.length || scope === "all" ? t("No matching filter rules.", "Keine passenden Filterregeln.")
+    : scope === "own" ? t("No own filter rules found.", "Keine eigenen Filterregeln gefunden.") : t("No filter rules from macOS found.", "Keine Filterregeln von macOS gefunden.");
+}
+
+function setOptions(select, pairs) {
+  const before = select.value;
+  select.replaceChildren(...pairs.map(([value, text]) => { const o = el("option", "", text); o.value = value; return o; }));
+  select.value = pairs.some(p => p[0] === before) ? before : "";
+}
+
+function draw() {
+  // "macOS only" makes sense only if there are own rules as well
+  const hasOwn = [...data.filter, ...data.nat].some(r => !fromApple(r.path));
+  $("s-system").hidden = !hasOwn;
+  if (!hasOwn && scope === "system") scope = "all";
+  const list = selection(), rules = list.filter(r => r.type === "rule");
+  const nat = data.nat.filter(r => inScope(fromApple(r.path)));
+  const rest = data.rest.filter(e => inScope(restFromApple(e)));
+  for (const s of ["all", "own", "system"]) $("s-" + s).setAttribute("aria-pressed", String(scope === s));
+
+  const n = data.filter.filter(r => r.type === "rule").length - rules.length;
+  $("hidden-info").textContent = scope === "all" ? "" : scope === "own"
+    ? t(n + (n === 1 ? " macOS rule is" : " macOS rules are") + " hidden.", n + (n === 1 ? " Regel von macOS ist" : " Regeln von macOS sind") + " ausgeblendet.")
+    : t(n + (n === 1 ? " own rule is" : " own rules are") + " hidden.", n + (n === 1 ? " eigene Regel ist" : " eigene Regeln sind") + " ausgeblendet.");
+
+  const figure = (value, name) => el("div", "", el("b", "", String(value)), el("span", "", name));
+  $("figures").replaceChildren(
+    figure(data.status === "Enabled" ? t("Enabled", "Aktiv") : data.status ? t("Disabled", "Nicht aktiv") : t("Unknown", "Unbekannt"), t("Status of pf", "Status von pf")),
+    figure(rules.filter(r => r.action === "pass").length, t("allow", "erlauben")),
+    figure(rules.filter(r => r.action === "block").length, t("block", "blockieren")),
+    figure(nat.length, t("NAT and redirections", "NAT und Weiterleitungen")),
+    figure(list.length - rules.length, "Anchors"),
+    data.notes.length ? figure(data.notes.length, t("notes", "Hinweise")) : "");
+
+  $("notes-part").hidden = !data.notes.length;
+  $("notes").replaceChildren(...data.notes.map(x => el("tr", "",
+    el("td", "mono", x.line ? String(x.line) : "–"), el("td", "mono nowrap", x.rule && x.rule.nr ? (x.rule.type ? "" : "NAT ") + x.rule.nr : "–"),
+    el("td", "", x.problem), el("td", "mono", x.raw))));
+
+  setOptions($("f-action"), [["", t("All actions", "Alle Aktionen")], ["pass", t("Allow", "Erlauben")], ["block", t("Block", "Blockieren")]]);
+  setOptions($("f-direction"), [["", t("Both directions", "Beide Richtungen")], ["in", direction("in")], ["out", direction("out")]]);
+  setOptions($("f-interface"), [["", t("All interfaces", "Alle Interfaces")], ...[...new Set(rules.map(r => r.iface).filter(Boolean))].sort().map(i => [i, i]),
+    ...(rules.some(r => !r.iface) ? [["-", t("Not specified", "Ohne Angabe")]] : [])]);
+  drawFilter();
+
+  $("nat-part").hidden = !nat.length;
+  $("nat").replaceChildren(...nat.map(r => {
+    const kind = (r.no ? t("Exception: ", "Ausnahme: ") : "") + { nat: "NAT", rdr: t("Redirection", "Weiterleitung"), binat: t("Bidirectional NAT", "NAT in beide Richtungen") }[r.action];
+    const tr = el("tr", "", el("td", "mono", String(r.nr)), el("td", "", kind, pleaseCheck(r)), el("td", "mono", ifaceText(r)),
+      el("td", "nowrap", protoText(r) || t("any", "alle")), hostCell(r.from), hostCell(r.to), el("td", "mono", r.target || "–"), el("td", "mono soft", r.path || "–"));
+    tr.title = r.raw;
+    return tr;
+  }));
+  $("rest-part").hidden = !rest.length;
+  $("rest").textContent = rest.map(e => (e.path ? e.path + ": " : "") + e.s).join("\n");
+}
+
+function show() {
+  const text = $("text").value;
+  $("message").textContent = "";
+  data = parse(text);
+  if (!data.filter.length && !data.nat.length && !data.notes.length) {
+    data = null;
+    $("result").hidden = true;
+    const status = (text.match(/^Status:\s+(\w+)/m) || [])[1];
+    $("message").textContent = !text.trim() ? t("Please paste the output of pfctl first.", "Bitte zuerst die Ausgabe von pfctl einfügen.")
+      : status ? t("The input contains only the status (pf is " + (status === "Enabled" ? "enabled" : "disabled") + "), but no rules.", "Es ist nur der Status enthalten (pf ist " + (status === "Enabled" ? "aktiv" : "nicht aktiv") + "), aber keine Regeln.")
+      : t("No pf rules found in the input.", "In der Eingabe wurden keine pf Regeln erkannt.");
+    return;
+  }
+  draw();
+  $("result").hidden = false;
+}
+function showNew() {
+  $("search").value = $("f-action").value = $("f-direction").value = $("f-interface").value = "";
+  show();
+  if (data) $("input").open = false;
+}
+
+/* ---------- Controls ---------- */
+
+for (const s of ["all", "own", "system"]) $("s-" + s).addEventListener("click", () => { scope = s; draw(); });
+for (const id of ["search", "f-action", "f-direction", "f-interface"]) $(id).addEventListener("input", drawFilter);
+$("show").addEventListener("click", showNew);
+$("text").addEventListener("paste", () => setTimeout(showNew));
+$("example").addEventListener("click", () => { $("text").value = EXAMPLE; showNew(); });
+$("clear").addEventListener("click", () => { $("text").value = ""; data = null; $("result").hidden = true; $("message").textContent = ""; $("text").focus(); });
+$("open").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0];
+  if (f) { $("text").value = await f.text(); showNew(); }
+  e.target.value = "";
+});
+
+let copiedTimer;
+$("copy").addEventListener("click", async () => {
+  let ok = false;
+  try { await navigator.clipboard.writeText($("command").textContent); ok = true; } catch (e) {
+    // Fallback for browsers that block this for local files; the command stays selected
+    getSelection().selectAllChildren($("command"));
+    try { ok = document.execCommand("copy"); } catch (e2) { /* message below */ }
+    if (ok) getSelection().removeAllRanges();
+  }
+  $("copied").textContent = ok ? t("Copied. Now paste it into Terminal.", "Kopiert. Jetzt im Terminal einfügen.")
+    : t("Copying is not possible. The command is selected, please press Cmd+C.", "Kopieren nicht möglich. Der Befehl ist markiert, bitte Cmd+C drücken.");
+  clearTimeout(copiedTimer);
+  if (ok) copiedTimer = setTimeout(() => { $("copied").textContent = ""; }, 5000);
+});
+
+// If the choice matches the system, nothing is saved and the page follows macOS again.
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : systemDark.matches;
+function setTheme(dark) {
+  const value = dark === systemDark.matches ? null : dark ? "dark" : "light";
+  if (value) root.dataset.theme = value; else delete root.dataset.theme;
+  store.set("theme", value);
+  $("theme").textContent = dark ? t("Light", "Hell") : t("Dark", "Dunkel");
+}
+$("theme").addEventListener("click", () => setTheme(!isDark()));
+systemDark.addEventListener("change", () => setTheme(isDark()));
+
+function setLanguage(lang, save) {
+  root.lang = lang;
+  if (save) store.set("lang", lang);
+  for (const l of ["en", "de"]) $("lang-" + l).setAttribute("aria-pressed", String(l === lang));
+  $("search").placeholder = t("Search, e.g. 192.168 or 53", "Suchen, z. B. 192.168 oder 53");
+  $("search").setAttribute("aria-label", t("Search rules", "Regeln durchsuchen"));
+  $("scopes").setAttribute("aria-label", t("Scope", "Umfang"));
+  $("f-action").setAttribute("aria-label", t("Action", "Aktion"));
+  $("f-direction").setAttribute("aria-label", t("Direction", "Richtung"));
+  $("f-interface").setAttribute("aria-label", "Interface");
+  $("copied").textContent = $("message").textContent = "";
+  setTheme(isDark());
+  if (data) show();
+}
+for (const l of ["en", "de"]) $("lang-" + l).addEventListener("click", () => setLanguage(l, true));
+setLanguage(root.lang, false);
+</script>
+</body>
+</html>

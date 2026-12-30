@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+._*
+
+# Claude Code
+.claude/
+CLAUDE.md
+
+# Firewall rules and pfctl output (may contain internal addresses)
+*.conf
+*.rules
+*.txt
